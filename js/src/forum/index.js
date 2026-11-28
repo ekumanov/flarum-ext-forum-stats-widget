@@ -244,10 +244,13 @@ class CompactForumWidget extends Component {
 
     /**
      * Mobile bar: fit the counts instead of truncating them with an ellipsis.
-     * Full numbers shrink in half-pixel steps from 12px to 11px; if they still
-     * don't fit, the bar switches to compact numbers ("58K") — bigger text is
-     * preferred over every digit — which may shrink further, down to 10px.
-     * Only if even those don't fit does the CSS ellipsis remain.
+     * Each step is tried in turn, stopping at the first that fits:
+     *   0. full numbers, shrinking in half-pixel steps from 12px to 11px;
+     *   1. compact numbers ("58K"), 12px down to 10px — bigger text is
+     *      preferred over every digit;
+     *   2. as 1, but the merged "online/members" cell shows only the online
+     *      count (the members total stays in its aria-label and the panel).
+     * Only if even the last step doesn't fit does the CSS ellipsis remain.
      */
     fitStats() {
         const el = this.element;
@@ -255,11 +258,11 @@ class CompactForumWidget extends Component {
         // Hidden instance (display:none at this breakpoint) measures 0 wide — nothing to fit.
         if (!bar || bar.clientWidth === 0) return;
 
-        // A wider bar (rotation, a sibling button gone) may fit full numbers again.
+        // A wider bar (rotation, a sibling button gone) may fit an earlier step again.
         const width = bar.clientWidth;
-        if (this.compactNumbers && width > this.fitWidth) {
+        if (this.fitLevel && width > this.fitWidth) {
             this.fitWidth = width;
-            this.compactNumbers = false;
+            this.fitLevel = 0;
             m.redraw();
             return;
         }
@@ -273,15 +276,15 @@ class CompactForumWidget extends Component {
         const overflows = () => spans.some((s) => s.scrollWidth > s.clientWidth);
 
         el.style.removeProperty('--cw-stat-size');
-        const floor = this.compactNumbers ? 10 : 11;
+        const floor = this.fitLevel ? 10 : 11;
         for (let size = 11.5; size >= floor && overflows(); size -= 0.5) {
             el.style.setProperty('--cw-stat-size', size + 'px');
         }
 
-        // Full numbers still truncating at 11px: switch to "58K"-style numbers and fit
-        // again on the next redraw (the text change gives it a new key).
-        if (overflows() && !this.compactNumbers) {
-            this.compactNumbers = true;
+        // Still truncating at this step's smallest size: move to the next step and
+        // fit again on the next redraw (the text change gives it a new key).
+        if (overflows() && (this.fitLevel || 0) < 2) {
+            this.fitLevel = (this.fitLevel || 0) + 1;
             m.redraw();
         }
     }
@@ -371,7 +374,7 @@ class CompactForumWidget extends Component {
         const pre = 'ekumanov-forum-widgets.forum.stats.';
 
         // Visible bar values only; aria-labels and tooltips keep the full number.
-        const displayNumber = (n) => (isMobile && this.compactNumbers ? compactNumber(n) : formatNumber(n));
+        const displayNumber = (n) => (isMobile && this.fitLevel ? compactNumber(n) : formatNumber(n));
 
         // buildStat: creates a stat element with optional tooltip.
         // Tooltips are shown on classic-sidebar desktop and mobile; never in full-width desktop
@@ -510,7 +513,10 @@ class CompactForumWidget extends Component {
         // (everywhere except desktop full-bar mode, where the whole bar is the click target),
         // we wrap the stat in an interactive `.CompactWidget-onlineWrapper` div.
         if (mergeOnlineUsers) {
-            const mergedValue = displayNumber(displayedOnline) + '/' + displayNumber(usersCount);
+            // Last fit step: the members total gives way so the online count stays readable.
+            const mergedValue = this.fitLevel >= 2
+                ? displayNumber(displayedOnline)
+                : displayNumber(displayedOnline) + '/' + displayNumber(usersCount);
             const accessibleLabel = extractText(app.translator.trans('ekumanov-forum-widgets.forum.stats.label_online_over_total', {
                 online: displayedOnline,
                 total: usersCount,

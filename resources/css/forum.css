@@ -454,6 +454,31 @@
         flex: 0 1 auto;
         min-width: 0;
     }
+
+    /* Core's phone toolbar also carries a search button (since 2.0.0-rc.6), which
+       leaves this bar ~148px on a 360px phone. Give the counts back the space the
+       chrome was taking: side padding 13px -> 8px, a 2px icon gap, and icons at
+       their own width instead of Font Awesome 7's fixed 1.25em box. Only
+       horizontal metrics change, so the bar keeps the toolbar's 36px height. */
+    .CompactWidget--inToolbar.CompactWidget--mobile .CompactWidget-bar {
+        padding-left: 8px;
+        padding-right: 8px;
+    }
+
+    .CompactWidget--inToolbar.CompactWidget--mobile .CompactWidget-stat {
+        gap: 2px;
+    }
+
+    .CompactWidget--inToolbar.CompactWidget--mobile .CompactWidget-stat i {
+        --fa-width: auto;
+        width: auto;
+    }
+
+    /* If nothing fits (a phone narrower than 360px), the online count is the
+       last thing to truncate: the other cells give way first. */
+    .CompactWidget--inToolbar.CompactWidget--mobile .CompactWidget-onlineWrapper {
+        flex-shrink: 0;
+    }
 }
 
 /* Landscape on small devices no longer hides the widget outright —
