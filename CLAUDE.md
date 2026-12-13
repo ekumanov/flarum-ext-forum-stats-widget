@@ -53,6 +53,7 @@ by hand; if the counting rule changes, change both.
 ### JS Frontend
 
 - **`js/src/forum/index.js`** — `CompactForumWidget` component with stats bar, expandable panel (online users → overflow → hidden → latest registration). Widget position configurable via `forumStatsWidgetPosition`. Auto-refreshes data on SPA navigation back to the index page.
+- **Optional FoF Widgets Core integration** (in `forum/index.js` + `admin/index.js`): never imported, never in composer `require`; detected at runtime via `app.widgets` + `'fof-forum-widgets-core' in flarum.extensions`. Active only when `widget_layout === 'widgets-core'`; otherwise the widget registers with `isDisabled` true and the native placements run unchanged (prod/PianoClack path, verified byte-identical markup on the mirror for v1.6.15). The tile renders one `CompactForumWidget` (`layout: 'classic'`, `position: 'widget'` → `CompactWidget--inWidget`) inside `.FofWidgets-Widget--flat.ForumStatsWidget`.
 - **`js/src/admin/index.js`** — Registers settings (with toggle-based conditional disabling for online user fields), and permissions. Extends ExtensionPage to add visual disable when "Show online users" is off.
 
 ### Settings
