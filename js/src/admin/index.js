@@ -2,19 +2,52 @@ import app from 'flarum/admin/app';
 import { extend } from 'flarum/common/extend';
 import ExtensionPage from 'flarum/admin/components/ExtensionPage';
 
+// Optional FoF Widgets Core integration. `flarum.extensions` holds enabled
+// extensions only, and `app.widgets` is the manager Widgets Core installs.
+const WIDGETS_CORE_ID = 'fof-forum-widgets-core';
+const widgetsCoreAvailable = () => !!(app.widgets && typeof app.widgets.add === 'function'
+    && typeof flarum !== 'undefined' && flarum.extensions && WIDGETS_CORE_ID in flarum.extensions);
+
 app.initializers.add('ekumanov/forum-widgets', () => {
     const reg = app.registry.for('ekumanov-forum-widgets');
+    const savedLayout = app.data.settings['ekumanov-forum-widgets.widget_layout'] || 'full-width';
+
+    const layoutOptions = {
+        'classic': app.translator.trans('ekumanov-forum-widgets.admin.settings.widget_layout_classic'),
+        'full-width': app.translator.trans('ekumanov-forum-widgets.admin.settings.widget_layout_full_width'),
+    };
+    // Offer the Widgets Core layout only where it can work. A forum that saved
+    // it and then disabled Widgets Core still sees the option, so the select
+    // shows the saved value; the forum falls back to the full-width bar.
+    if (widgetsCoreAvailable() || savedLayout === 'widgets-core') {
+        layoutOptions['widgets-core'] = app.translator.trans('ekumanov-forum-widgets.admin.settings.widget_layout_widgets_core');
+    }
+
+    // Put the stats bar in the Widgets Core layout editor only once the admin
+    // chose that layout, so the editor never offers a tile that would not show.
+    // Changing the layout takes effect in the editor after a page reload.
+    if (widgetsCoreAvailable() && savedLayout === 'widgets-core') {
+        app.widgets.add({
+            key: 'forumStats',
+            component: null,
+            placement: 'top',
+            position: 0,
+            isUnique: true,
+            isDisabled: false,
+            icon: 'fas fa-chart-bar',
+            title: () => app.translator.trans('ekumanov-forum-widgets.admin.settings.widgets_core_tile_title'),
+        }, 'ekumanov-forum-widgets');
+    }
 
     // === Section: Widget Display ===
     reg.registerSetting({
         setting: 'ekumanov-forum-widgets.widget_layout',
         type: 'select',
         label: app.translator.trans('ekumanov-forum-widgets.admin.settings.widget_layout'),
-        help: app.translator.trans('ekumanov-forum-widgets.admin.settings.widget_layout_help'),
-        options: {
-            'classic': app.translator.trans('ekumanov-forum-widgets.admin.settings.widget_layout_classic'),
-            'full-width': app.translator.trans('ekumanov-forum-widgets.admin.settings.widget_layout_full_width'),
-        },
+        help: widgetsCoreAvailable() || savedLayout === 'widgets-core'
+            ? app.translator.trans('ekumanov-forum-widgets.admin.settings.widget_layout_help_widgets_core')
+            : app.translator.trans('ekumanov-forum-widgets.admin.settings.widget_layout_help'),
+        options: layoutOptions,
         default: 'full-width',
     });
     reg.registerSetting({
@@ -228,6 +261,7 @@ app.initializers.add('ekumanov/forum-widgets', () => {
         // Labels for layout-dependent settings
         const widgetPositionLabel = app.translator.trans('ekumanov-forum-widgets.admin.settings.widget_position').toString();
         const barPositionDesktopLabel = app.translator.trans('ekumanov-forum-widgets.admin.settings.bar_position_desktop').toString();
+        const barPositionMobileLabel = app.translator.trans('ekumanov-forum-widgets.admin.settings.bar_position_mobile').toString();
 
         // Apply disabled states
         groups.forEach(group => {
@@ -248,7 +282,7 @@ app.initializers.add('ekumanov/forum-widgets', () => {
 
             // Widget position depends on classic layout
             if (labelText.indexOf(widgetPositionLabel) > -1) {
-                group.classList.toggle('ekumanov-forum-widgets-disabled', settingValues.widgetLayout === 'full-width');
+                group.classList.toggle('ekumanov-forum-widgets-disabled', settingValues.widgetLayout !== 'classic');
             }
 
             // Bar position (desktop) depends on full-width layout
@@ -256,10 +290,15 @@ app.initializers.add('ekumanov/forum-widgets', () => {
                 group.classList.toggle('ekumanov-forum-widgets-disabled', settingValues.widgetLayout !== 'full-width');
             }
 
+            // In the Widgets Core layout, Widgets Core places the bar on every screen size
+            if (labelText.indexOf(barPositionMobileLabel) > -1) {
+                group.classList.toggle('ekumanov-forum-widgets-disabled', settingValues.widgetLayout === 'widgets-core');
+            }
+
             // Expanded panel width depends on full-width layout
             const expandedPanelWidthLabel = app.translator.trans('ekumanov-forum-widgets.admin.settings.expanded_panel_width').toString();
             if (labelText.indexOf(expandedPanelWidthLabel) > -1) {
-                group.classList.toggle('ekumanov-forum-widgets-disabled', settingValues.widgetLayout !== 'full-width');
+                group.classList.toggle('ekumanov-forum-widgets-disabled', settingValues.widgetLayout !== 'full-width' && settingValues.widgetLayout !== 'widgets-core');
             }
         });
     };

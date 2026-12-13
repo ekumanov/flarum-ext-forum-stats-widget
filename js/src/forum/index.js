@@ -374,12 +374,14 @@ class CompactForumWidget extends Component {
 
         const isInToolbar = this.attrs.position === 'inside-toolbar';
         const isAboveFooter = this.attrs.position === 'above-footer';
+        const isInWidget = this.attrs.position === 'widget';
 
         const classNames = [
             this.expanded ? 'CompactWidget--expanded' : '',
             isFullWidth ? 'CompactWidget--fullWidth' : '',
             isInToolbar ? 'CompactWidget--inToolbar' : '',
             isAboveFooter ? 'CompactWidget--aboveFooter' : '',
+            isInWidget ? 'CompactWidget--inWidget' : '',
             isDesktop ? 'CompactWidget--desktop' : '',
             isMobile ? 'CompactWidget--mobile' : '',
             isDesktopFullWidth && !isOnlineCellMode ? 'CompactWidget--fullBar' : '',
@@ -389,7 +391,9 @@ class CompactForumWidget extends Component {
         const pre = 'ekumanov-forum-widgets.forum.stats.';
 
         // Visible bar values only; aria-labels and tooltips keep the full number.
-        const displayNumber = (n) => (isMobile && this.fitLevel ? compactNumber(n) : formatNumber(n));
+        // In a Widgets Core tile (as narrow as 180px) five-digit counts go compact
+        // up front, as Widgets Core's own stats widget shows them.
+        const displayNumber = (n) => ((isMobile && this.fitLevel) || (isInWidget && n >= 10000) ? compactNumber(n) : formatNumber(n));
 
         // buildStat: creates a stat element with optional tooltip.
         // Tooltips are shown on classic-sidebar desktop and mobile; never in full-width desktop
@@ -628,6 +632,39 @@ class CompactForumWidget extends Component {
     }
 }
 
+// === Optional FoF Widgets Core integration ===
+// Nothing here runs unless fof/forum-widgets-core is installed AND enabled, and
+// the admin picked "Widgets Core" as the widget layout. Widgets Core is never
+// imported: we only talk to the `app.widgets` manager it puts on the app, so
+// forums without it ship and run exactly the code path they always have.
+const EXTENSION_ID = 'ekumanov-forum-widgets';
+const WIDGET_KEY = 'forumStats';
+const WIDGETS_CORE_ID = 'fof-forum-widgets-core';
+
+function widgetsCoreAvailable() {
+    return !!(app.widgets && typeof app.widgets.add === 'function'
+        && typeof flarum !== 'undefined' && flarum.extensions && WIDGETS_CORE_ID in flarum.extensions);
+}
+
+// The stats bar as a Widgets Core widget, framed like the widgets around it
+// (header + box; the flat variant, since the bar draws its own box). Widgets Core tiles share their row with other
+// widgets and shrink to 200px on phones, so the widget always uses the compact
+// sidebar look (a 2x2 grid of icons and numbers), which fits any tile width.
+// One instance serves every screen size; CSS keeps it visible on phones.
+class ForumStatsWidget extends Component {
+    view() {
+        return m('.FofWidgets-Widget.FofWidgets-Widget--flat.ForumStatsWidget', [
+            m('.FofWidgets-Widget-title', [
+                m('span.FofWidgets-Widget-title-icon', m('i.icon.fas.fa-chart-bar', { 'aria-hidden': 'true' })),
+                m('span.FofWidgets-Widget-title-label', app.translator.trans('ekumanov-forum-widgets.forum.stats.title')),
+            ]),
+            m('.FofWidgets-Widget-content', [
+                m(CompactForumWidget, { layout: 'classic', viewport: 'desktop', position: 'widget' }),
+            ]),
+        ]);
+    }
+}
+
 app.initializers.add('ekumanov/forum-widgets', () => {
     Forum.prototype.onlineUsers = Model.hasMany('onlineUsers');
     Forum.prototype.totalOnlineUsers = Model.attribute('totalOnlineUsers');
@@ -640,7 +677,15 @@ app.initializers.add('ekumanov/forum-widgets', () => {
     Forum.prototype.latestRegisteredUser = Model.hasOne('latestRegisteredUser');
 
     // Helper: read settings lazily (app.forum is not available at initializer time)
-    const getLayout = () => app.forum.attribute('forumStatsWidgetLayout') || 'full-width';
+    const getSavedLayout = () => app.forum.attribute('forumStatsWidgetLayout') || 'full-width';
+    // "Widgets Core" mode hands every placement over to Widgets Core. If that
+    // extension is later disabled, fall back to the full-width bar rather than
+    // making the stats vanish.
+    const useWidgetsCore = () => getSavedLayout() === 'widgets-core' && widgetsCoreAvailable();
+    const getLayout = () => {
+        const layout = getSavedLayout();
+        return layout === 'widgets-core' ? 'full-width' : layout;
+    };
     const getDesktopPos = () => app.forum.attribute('forumStatsBarPositionDesktop') || 'inside-toolbar';
     const getMobilePos = () => app.forum.attribute('forumStatsBarPositionMobile') || 'inside-toolbar';
     // contentItems priorities: Flarum renders higher priority earlier. Toolbar is ~100 and the
@@ -654,7 +699,7 @@ app.initializers.add('ekumanov/forum-widgets', () => {
 
     // Desktop: classic sidebar layout
     extend(IndexSidebar.prototype, 'items', function (items) {
-        if (getLayout() !== 'classic') return;
+        if (useWidgetsCore() || getLayout() !== 'classic') return;
         const routeName = app.current && app.current.get('routeName');
         if (routeName !== 'index') return;
         const position = app.forum.attribute('forumStatsWidgetPosition') || -10;
@@ -665,6 +710,7 @@ app.initializers.add('ekumanov/forum-widgets', () => {
     extend(IndexPage.prototype, 'toolbarItems', function (items) {
         const routeName = app.current && app.current.get('routeName');
         if (routeName !== 'index') return;
+        if (useWidgetsCore()) return;
         if (getLayout() !== 'classic' && getDesktopPos() === 'inside-toolbar') {
             items.add('compactForumWidget', m(CompactForumWidget, { layout: 'full-width', position: 'inside-toolbar', viewport: 'desktop' }), 95);
         }
@@ -677,6 +723,7 @@ app.initializers.add('ekumanov/forum-widgets', () => {
     extend(IndexPage.prototype, 'contentItems', function (items) {
         const routeName = app.current && app.current.get('routeName');
         if (routeName !== 'index') return;
+        if (useWidgetsCore()) return;
 
         if (getLayout() !== 'classic' && getDesktopPos() !== 'inside-toolbar') {
             items.add('compactForumWidget', m(CompactForumWidget, { layout: 'full-width', viewport: 'desktop', position: getDesktopPos() }), contentPriority(getDesktopPos()));
@@ -685,6 +732,29 @@ app.initializers.add('ekumanov/forum-widgets', () => {
             items.add('compactForumWidgetMobile', m(CompactForumWidget, { layout: 'full-width', viewport: 'mobile', position: getMobilePos() }), contentPriority(getMobilePos()));
         }
     });
+
+    // Register with Widgets Core only when it is there. Registering is not
+    // showing: until the admin picks the "Widgets Core" layout, isDisabled keeps
+    // the tile out of every Widgets Core section, so updating this extension on
+    // a forum that already runs Widgets Core changes nothing on its own.
+    // Shown on the discussion list only, like the native placements, whose
+    // data refresh and heartbeat are tied to that route.
+    if (widgetsCoreAvailable()) {
+        app.widgets.add({
+            key: WIDGET_KEY,
+            component: ForumStatsWidget,
+            placement: 'top',
+            position: 0,
+            isUnique: true,
+            icon: 'fas fa-chart-bar',
+            isDisabled: () => {
+                if (!app.forum || !useWidgetsCore()) return true;
+                const routeName = app.current && app.current.get('routeName');
+                if (routeName !== 'index') return true;
+                return !hasVisibleWidgetData();
+            },
+        }, EXTENSION_ID);
+    }
 
     // Refresh widget data when returning to the index via SPA navigation.
     // `app.previous?.type` is falsy on the very first page load (initial bootstrap
