@@ -213,7 +213,9 @@ class CompactForumWidget extends Component {
 
     oncreate(vnode) {
         super.oncreate(vnode);
-        document.addEventListener('click', this.boundDocClick);
+        // Capture phase on window: runs before any link or Mithril handler, so an
+        // outside click can be swallowed (see onDocumentClick).
+        window.addEventListener('click', this.boundDocClick, true);
         document.addEventListener('keydown', this.boundDocKeydown);
         document.addEventListener('visibilitychange', this.boundVisChange);
 
@@ -236,7 +238,7 @@ class CompactForumWidget extends Component {
 
     onremove(vnode) {
         super.onremove(vnode);
-        document.removeEventListener('click', this.boundDocClick);
+        window.removeEventListener('click', this.boundDocClick, true);
         document.removeEventListener('keydown', this.boundDocKeydown);
         document.removeEventListener('visibilitychange', this.boundVisChange);
         if (this.resizeObserver) this.resizeObserver.disconnect();
@@ -289,9 +291,22 @@ class CompactForumWidget extends Component {
         }
     }
 
+    /**
+     * Light dismiss: a pointer click outside the open panel only closes it.
+     * The click is swallowed so it doesn't also open whatever was under it
+     * (a discussion link, a button) — the convention of native popovers and
+     * flyouts, and on phones it avoids navigating away by accident.
+     * Keyboard-generated clicks (detail === 0, e.g. Enter on a focused link)
+     * are deliberate, so those close the panel and go through.
+     */
     onDocumentClick(e) {
         if (!this.expanded) return;
         if (this.element && this.element.contains(e.target)) return;
+        if (e.detail !== 0) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+        }
         this.expanded = false;
         m.redraw();
     }
