@@ -46,7 +46,7 @@ by hand; if the counting rule changes, change both.
 ### PHP Backend
 
 - **`extend.php`** — Registers JS, CSS (forum + admin), locales, settings defaults, API resource fields, endpoint includes, and event subscriber.
-- **`src/ForumResourceFields.php`** — Adds fields to `ForumResource`: online user data (relationship + count, gated by `show_online_users` setting + permission) and forum statistics (counts + latest user relationship). Uses two-tier caching for online users (privileged vs regular), each with its own max display limit. All cached data includes hydrated user attributes (zero DB queries on cache hit).
+- **`src/ForumResourceFields.php`** — Adds fields to `ForumResource`: online user data (relationship + count, gated by `show_online_users` setting + permission) and forum statistics (counts + latest user relationship). Uses two-tier caching for online users (privileged vs regular). The caches decide *who* is online; the users themselves are loaded fresh (one indexed `whereIn`) so disclosure and confirmation are always current.
 - **`src/Listener/FlushCaches.php`** — Flushes caches on relevant events: all caches on user registration/deletion; stats cache on discussion/post creation/deletion.
 - **`migrations/`** — Default settings and permissions (all stats visible to guests by default).
 
@@ -72,8 +72,8 @@ by hand; if the counting rule changes, change both.
 
 ### Caching Strategy
 
-- **Online users**: Two separate cache keys (`*.admin` and `*.regular`). The privileged cache (for users with `user.viewLastSeenAt` permission, typically admins/mods) includes users who have hidden their online status; the regular cache excludes hidden users (showing only a hidden-count). Both share the same `MAX_DISPLAYED_ONLINE` cap. TTL defaults to 30 seconds. Caches store full user attributes; on a cache hit a single indexed existence check drops any user whose row was deleted out-of-band (the ghost-user guard), otherwise zero DB queries. Both caches are flushed on user registration/deletion, including raw-Eloquent deletes (e.g. spamblock).
-- **Forum stats**: Single cache key. TTL defaults to 600 seconds. Stores discussion/post/user counts and latest user attributes. Cache is flushed on discussion/post creation/deletion and user registration/deletion.
+- **Online users**: Two separate cache keys (`*.admin` and `*.regular`). The privileged cache (for users with `user.viewLastSeenAt` permission, typically admins/mods) includes users who have hidden their online status; the regular cache excludes hidden users (showing only a hidden-count). Both share the same `MAX_DISPLAYED_ONLINE` cap. TTL defaults to 30 seconds. Caches store the list; on every read one indexed `whereIn` loads those users' current rows. That drops rows deleted out-of-band (the ghost-user guard) and unconfirmed accounts, and for ordinary viewers moves anyone who has since turned "disclose online" off into the hidden count, so a privacy change takes effect at once rather than at expiry. The latest member is likewise loaded by id (current preferences decide core's `lastSeenAt` exposure). Both caches are flushed on user registration/deletion, including raw-Eloquent deletes (e.g. spamblock).
+- **Forum stats**: Single cache key. TTL defaults to 600 seconds. Stores discussion/comment/user counts and the latest member's id. "Posts" counts comments only (`type = 'comment'`), not rename/lock/sticky event rows. Cache is flushed on discussion/post creation/deletion and user registration/deletion.
 
 ### Permissions
 

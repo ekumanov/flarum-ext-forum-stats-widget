@@ -30,6 +30,8 @@ class ForumResourceFields
     protected ?array $onlineUserDataCache = null;
     protected ?string $onlineUserDataCacheKey = null;
     protected ?array $statsCache = null;
+    protected ?array $currentOnline = null;
+    protected ?string $currentOnlineKey = null;
 
     public function __construct(
         protected Cache $cache,
@@ -55,14 +57,14 @@ class ForumResourceFields
             Schema\Integer::make('hiddenOnlineUsers')
                 ->visible(fn ($model, Context $context) => $this->isOnlineUsersEnabled()
                     && $context->getActor()->hasPermission('ekumanov-forum-widgets.viewOnlineUsers'))
-                ->get(fn ($model, Context $context) => $this->getOnlineUserData($context->getActor())['hidden'] ?? 0),
+                ->get(fn ($model, Context $context) => $this->getCurrentOnline($context->getActor())['hidden']),
 
             Schema\Relationship\ToMany::make('onlineUsers')
                 ->type('users')
                 ->includable()
                 ->visible(fn ($model, Context $context) => $this->isOnlineUsersEnabled()
                     && $context->getActor()->hasPermission('ekumanov-forum-widgets.viewOnlineUsers'))
-                ->get(fn ($model, Context $context) => $this->getOnlineUserModels($context->getActor())),
+                ->get(fn ($model, Context $context) => $this->getCurrentOnline($context->getActor())['models']),
 
             // Expose widget settings to the frontend
             Schema\Integer::make('forumStatsWidgetPosition')
@@ -254,40 +256,59 @@ class ForumResourceFields
     }
 
     /**
-     * Reconstruct User models from cached attributes — one indexed lookup on a
-     * cache hit (the existence guard below), otherwise zero queries.
+     * The cached list says WHO was online; who may be NAMED is decided from
+     * the users' rows as they are now. The one indexed whereIn lookup that
+     * already guarded against deleted rows now loads the rows themselves, so:
+     *  - a member who switched "disclose online" off disappears from the list
+     *    for ordinary viewers at once, not when the cache expires (and counts
+     *    as hidden instead);
+     *  - core's UserResource sees current preferences when it decides whether
+     *    to expose lastSeenAt;
+     *  - a deleted row (raw SQL bypasses FlushCaches) is simply absent, so
+     *    core's loadAggregate() never meets a row-less model.
+     * Codex review W1.
+     *
+     * @return array{models: list<User>, hidden: int}
      */
-    protected function getOnlineUserModels(User $actor): array
+    protected function getCurrentOnline(User $actor): array
     {
         $data = $this->getOnlineUserData($actor);
+        $canSeeHidden = $actor->hasPermission('user.viewLastSeenAt');
+        $key = $canSeeHidden ? 'admin' : 'regular';
 
-        if (empty($data['users'])) {
-            return [];
+        if ($this->currentOnlineKey === $key && $this->currentOnline !== null) {
+            return $this->currentOnline;
         }
 
-        $ids = array_column($data['users'], 'id');
-
-        // Defense-in-depth: drop any cached users whose DB row no longer
-        // exists. A row-less model (exists = true) makes core's loadAggregate()
-        // crash on a null and 500 the entire forum document. The FlushCaches
-        // listener already invalidates this cache on any Eloquent user delete,
-        // so this only ever triggers on a delete that bypassed Eloquent
-        // entirely (raw SQL). One indexed whereIn lookup.
-        $existing = array_flip(User::query()->whereIn('id', $ids)->pluck('id')->all());
-
+        $hidden = (int) ($data['hidden'] ?? 0);
         $models = [];
-        foreach ($data['users'] as $attributes) {
-            if (! isset($existing[$attributes['id']])) {
-                continue;
-            }
 
-            $user = new User();
-            $user->setRawAttributes($attributes, true);
-            $user->exists = true;
-            $models[] = $user;
+        if (! empty($data['users'])) {
+            $fresh = User::query()
+                ->whereIn('id', array_column($data['users'], 'id'))
+                ->where('is_email_confirmed', true)
+                ->get()
+                ->keyBy('id');
+
+            foreach ($data['users'] as $attributes) {
+                $user = $fresh->get($attributes['id']);
+
+                if ($user === null) {
+                    continue;
+                }
+
+                if (! $canSeeHidden && $user->getPreference('discloseOnline') === false) {
+                    $hidden++;
+                    continue;
+                }
+
+                $models[] = $user;
+            }
         }
 
-        return $models;
+        $this->currentOnlineKey = $key;
+
+        return $this->currentOnline = ['models' => $models, 'hidden' => $hidden];
     }
 
     protected function getStats(): array
@@ -328,15 +349,18 @@ class ForumResourceFields
             'discussion_count' => $ignorePrivate
                 ? Discussion::query()->where('is_private', false)->count()
                 : Discussion::query()->count(),
-            'post_count' => CommentPost::query()->count(),
+            // Comments only. CommentPost::query() is scoped to every REGISTERED
+            // post type, so renames, locks, stickies and similar event rows
+            // were counted as posts too (W4).
+            'post_count' => CommentPost::query()->where('type', CommentPost::$type)->count(),
             'user_count' => User::query()->where('is_email_confirmed', true)->count(),
             'latest_user' => $latestUser ? $latestUser->getAttributes() : null,
         ];
     }
 
     /**
-     * Reconstruct the latest User model from cached attributes — one indexed PK
-     * lookup on a cache hit (the existence guard below), otherwise zero queries.
+     * The latest member, loaded fresh by the id the cached stats name — one
+     * indexed PK lookup.
      */
     protected function getLatestUser(): ?User
     {
@@ -353,14 +377,13 @@ class ForumResourceFields
         // is the most likely ghost. The FlushCaches listener already invalidates
         // this cache on any Eloquent user delete, so this only ever triggers on
         // a delete that bypassed Eloquent entirely (raw SQL). One indexed PK lookup.
-        if (! User::query()->whereKey($attributes['id'])->exists()) {
-            return null;
-        }
-
-        $user = new User();
-        $user->setRawAttributes($attributes, true);
-        $user->exists = true;
-
-        return $user;
+        //
+        // Loaded as it is now, not rebuilt from the cache: core decides from
+        // the row's CURRENT preferences whether to expose lastSeenAt, and the
+        // cached snapshot can be up to the stats TTL (10 min) old (W1).
+        return User::query()
+            ->whereKey($attributes['id'])
+            ->where('is_email_confirmed', true)
+            ->first();
     }
 }

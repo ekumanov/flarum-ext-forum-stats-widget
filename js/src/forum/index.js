@@ -30,8 +30,11 @@ function hasVisibleWidgetData() {
     return false;
 }
 
+// Resolves true when the forum data arrived, false when the request failed
+// (never rejects, so navigation refreshes stay quiet). The heartbeat uses the
+// value to drive its backoff.
 function refreshForumData() {
-    if (!hasVisibleWidgetData()) return Promise.resolve();
+    if (!hasVisibleWidgetData()) return Promise.resolve(true);
     if (inflightRefresh) return inflightRefresh;
     // Flarum 2.0's ForumResource is a singleton keyed at /api/forums (no /:id),
     // so we call the 2-arg form of Store.find — passing an id would hit /api/forums/1 and 404.
@@ -42,10 +45,11 @@ function refreshForumData() {
             include: 'onlineUsers,latestRegisteredUser',
             'fields[users]': 'username,displayName,avatarUrl,slug',
         })
-        .catch(() => {})
-        .then(() => {
+        .then(() => true, () => false)
+        .then((ok) => {
             inflightRefresh = null;
             m.redraw();
+            return ok;
         });
     return inflightRefresh;
 }
@@ -142,8 +146,10 @@ function fireHeartbeat() {
         if (isAuthenticated) {
             if (onIndex && hasVisibleWidgetData()) {
                 // Combined call: refresh widget data; auth middleware updates last_seen_at as a side effect.
-                refreshForumData();
-                return Promise.resolve('skip');
+                // Its real outcome feeds the backoff: a failure grows it, a success resets it.
+                return refreshForumData().then((ok) => {
+                    if (!ok) throw new Error('forum refresh failed');
+                });
             }
 
             // Off-index or no widget permissions: pure sparse ping just to bump last_seen_at.
@@ -359,12 +365,18 @@ class CompactForumWidget extends Component {
 
         const hasAnyStat = discussionsCount != null || postsCount != null || usersCount != null;
         const hasOnline = canViewOnline && displayedOnline > 0;
-        const hasAnything = hasOnline || hasAnyStat;
-
-        if (!hasAnything) return m('div');
-
         const overflowCount = Math.max(0, totalOnline - users.length - hiddenOnline);
         const hasExpandableContent = canViewOnline || latestUser;
+        // Details reachable only through the panel: the latest member, or guests
+        // not summed into the bar's number while no member is online (W3).
+        const panelHasContent = !!latestUser
+            || (canViewOnline && (users.length > 0 || hiddenOnline > 0 || overflowCount > 0 || onlineGuestsCount > 0));
+        // No online cell to click, yet the panel has something: the bar-end
+        // chevron and a bar-level panel must stand in for it.
+        const panelNeedsOwnTrigger = !hasOnline && panelHasContent;
+        const hasAnything = hasOnline || hasAnyStat || panelNeedsOwnTrigger;
+
+        if (!hasAnything) return m('div');
 
         // Toggle is placed inline (inside online cell wrapper) on:
         // - Mobile (always, when online users are shown)
@@ -417,7 +429,7 @@ class CompactForumWidget extends Component {
         };
 
         // Toggle button (shared between inline and bar-end placements)
-        const toggleButton = hasExpandableContent && showToggle
+        const toggleButton = hasExpandableContent && (showToggle || panelNeedsOwnTrigger)
             ? m('button.CompactWidget-toggle.Button.Button--icon.Button--link', {
                 onclick: (e) => { e.stopPropagation(); this.expanded = !this.expanded; m.redraw.sync(); },
                 'aria-label': this.expanded
@@ -626,8 +638,9 @@ class CompactForumWidget extends Component {
             ]),
 
             // Expanded panel at bar level for full-bar desktop and mobile
-            // (online-cell desktop renders panel inside the online wrapper above)
-            !isOnlineCellMode ? expandedPanel : null,
+            // (online-cell desktop renders panel inside the online wrapper above,
+            // unless there is no online cell to hold it)
+            !isOnlineCellMode || !hasOnline ? expandedPanel : null,
         ]);
     }
 }
