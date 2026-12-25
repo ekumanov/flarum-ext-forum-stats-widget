@@ -210,9 +210,12 @@ function compactNumber(n) {
 // without an ellipsis.
 const PANEL_MIN_WIDTH = 260;
 
+// The bar as a button, as wide as core's icon buttons (see forum.css).
+const BUTTON_WIDTH = 36;
+
 // Narrowest that core's search button may get to make room for ours: its icon,
 // its padding and the first few letters of the query.
-const QUERY_MIN_WIDTH = 90;
+const QUERY_MIN_WIDTH = 80;
 
 class CompactForumWidget extends Component {
     oninit(vnode) {
@@ -254,7 +257,6 @@ class CompactForumWidget extends Component {
 
     onremove(vnode) {
         super.onremove(vnode);
-        if (this.attrs.viewport === 'mobile') this.unsqueeze();
         window.removeEventListener('click', this.boundDocClick, true);
         document.removeEventListener('keydown', this.boundDocKeydown);
         document.removeEventListener('visibilitychange', this.boundVisChange);
@@ -281,7 +283,7 @@ class CompactForumWidget extends Component {
      * to show the query, which can leave this bar a sliver of a few pixels. If
      * the counts don't fit then, or the toolbar has wrapped onto a second row,
      * the bar becomes an icon button (data-squeezed="button") whose panel spans
-     * the toolbar and lists the counts.
+     * the toolbar and lists the counts, and the search button gets the rest.
      */
     fitStats() {
         const el = this.element;
@@ -291,8 +293,7 @@ class CompactForumWidget extends Component {
 
         // Measure the room the bar would have, not the button it may now be.
         const squeezed = el.dataset.squeezed;
-        const searchMax = el.parentElement.style.getPropertyValue('--cw-search-max');
-        this.unsqueeze();
+        delete el.dataset.squeezed;
         // A wider bar (rotation, a sibling button gone) may fit an earlier step again.
         const width = bar.clientWidth;
         if (this.fitLevel && width > this.fitWidth) {
@@ -310,7 +311,6 @@ class CompactForumWidget extends Component {
         const key = [this.fitLevel || 0, width, el.offsetWidth, el.parentElement.clientWidth, searching].join('|') + '|' + spans.map((s) => s.textContent).join('|');
         if (key === this.fitKey) {
             if (squeezed) el.dataset.squeezed = squeezed;
-            if (searchMax) el.parentElement.style.setProperty('--cw-search-max', searchMax);
             this.placePanel();
             return;
         }
@@ -366,36 +366,26 @@ class CompactForumWidget extends Component {
         this.placePanel();
     }
 
-    unsqueeze() {
-        delete this.element.dataset.squeezed;
-        if (this.element.parentElement) this.element.parentElement.style.removeProperty('--cw-search-max');
-    }
-
     /**
-     * Turn the bar into a button, keeping the toolbar on one row. If the row is
-     * too full even for that, core's search button gives up the missing pixels
-     * (it already ellipsizes a long query). Returns false, changing nothing, if
-     * that would leave the query unreadable.
+     * Turn the bar into a button, keeping the toolbar on one row. CSS then
+     * stretches core's search button over the space that is left (it already
+     * ellipsizes a long query). Returns false, changing nothing, if that space
+     * would be too small to read the query.
      */
     squeeze() {
         const el = this.element;
         const row = el.parentElement;
         const query = row.querySelector('.Search--active .Search-input');
+        if (!query || !el.querySelector('.CompactWidget-onlineWrapper')) return false;
+
+        // Its size before stretching, so everything but the query is subtracted.
+        const others = Array.from(row.children).filter((c) => c !== el && c.offsetWidth);
+        const gaps = others.length * (parseFloat(getComputedStyle(row).columnGap) || 0);
+        const taken = others.reduce((sum, c) => sum + c.offsetWidth, BUTTON_WIDTH + gaps) - query.offsetWidth;
+        if (row.clientWidth - taken < QUERY_MIN_WIDTH) return false;
+
         el.dataset.squeezed = 'button';
-
-        const items = Array.from(row.children).filter((c) => c.offsetWidth);
-        const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
-        const needed = items.reduce((sum, c) => sum + c.getBoundingClientRect().width, gap * (items.length - 1));
-        const missing = Math.ceil(needed - row.getBoundingClientRect().width);
-        const queryWidth = query ? Math.floor(query.getBoundingClientRect().width) - missing : 0;
-
-        if (el.querySelector('.CompactWidget-onlineWrapper') && (missing <= 0 || queryWidth >= QUERY_MIN_WIDTH)) {
-            if (missing > 0) row.style.setProperty('--cw-search-max', queryWidth + 'px');
-            return true;
-        }
-
-        this.unsqueeze();
-        return false;
+        return true;
     }
 
     /**

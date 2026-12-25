@@ -499,15 +499,27 @@
     }
 
     /* Set by fitStats() when core's search button, showing a query, leaves too
-       little room for the counts: an icon button like its neighbours, sitting
-       next to them. Its panel lists the counts. */
+       little room for the counts: an icon button in the bar's place, with the
+       search button stretched over the rest of the row. Its panel lists the
+       counts. */
     .CompactWidget--inToolbar.CompactWidget--mobile[data-squeezed] {
         flex: 0 0 36px;
-        margin-inline-start: auto;
     }
 
-    .CompactWidget--mobile[data-squeezed] ~ .IndexPage-toolbar-action {
+    .CompactWidget--mobile[data-squeezed="button"] ~ .IndexPage-toolbar-action,
+    .CompactWidget--mobile[data-squeezed="button"] ~ .IndexPage-toolbar-action > .item-search,
+    .CompactWidget--mobile[data-squeezed="button"] ~ .IndexPage-toolbar-action .Search--active .Search-input {
+        flex: 1 1 0;
+        min-width: 0;
+        max-width: none;
+    }
+
+    .CompactWidget--mobile[data-squeezed="button"] ~ .IndexPage-toolbar-action {
         margin-inline-start: 0;
+    }
+
+    .CompactWidget--mobile[data-squeezed="button"] ~ .IndexPage-toolbar-action .Search--active .Search-input {
+        justify-content: flex-start;
     }
 
     .CompactWidget--inToolbar.CompactWidget--mobile[data-squeezed] .CompactWidget-bar {
@@ -527,10 +539,6 @@
 
     .CompactWidget--mobile[data-squeezed] .CompactWidget-stat i {
         font-size: 14px;
-    }
-
-    .CompactWidget--mobile[data-squeezed="button"] ~ .IndexPage-toolbar-action .Search--active .Search-input {
-        max-width: var(--cw-search-max, 160px);
     }
 
     /* Last resort. It keeps the bar's stretchy slot, so it can't wrap the row. */
