@@ -154,7 +154,7 @@
     cursor: pointer;
 }
 
-/* Text labels (full-width desktop only) */
+/* Text labels (full-width desktop, and the mobile bar when it is roomy) */
 .CompactWidget-statLabel {
     display: none;
 }
@@ -210,6 +210,16 @@
     border-radius: var(--border-radius, 4px);
     min-width: 200px;
     max-width: min(360px, calc(100vw - 20px));
+}
+
+/* Wider than the bar it hangs from (placePanel() in JS), so it needs a top edge. */
+.CompactWidget-expanded--widened {
+    border-top: 1px solid var(--control-bg, rgba(0, 0, 0, 0.1));
+    border-radius: var(--border-radius, 4px);
+}
+
+.CompactWidget-expandedCounts {
+    display: none;
 }
 
 @keyframes compactWidgetSlideDown {
@@ -478,6 +488,93 @@
        last thing to truncate: the other cells give way first. */
     .CompactWidget--inToolbar.CompactWidget--mobile .CompactWidget-onlineWrapper {
         flex-shrink: 0;
+    }
+
+    /* Merged online/members cell: its separate members cell and chevron belong
+       to the roomy "cells" step only. */
+    .CompactWidget--mobile:not([data-roomy="cells"]) .CompactWidget-stat--cellsOnly,
+    .CompactWidget--mobile:not([data-roomy="cells"]) .CompactWidget-stat--merged + .CompactWidget-toggle,
+    .CompactWidget--mobile[data-roomy="cells"] .CompactWidget-mergedTotal {
+        display: none;
+    }
+
+    /* Set by fitStats() when core's search button, showing a query, leaves too
+       little room for the counts: an icon button like its neighbours, sitting
+       next to them. Its panel lists the counts. */
+    .CompactWidget--inToolbar.CompactWidget--mobile[data-squeezed] {
+        flex: 0 0 36px;
+        margin-inline-start: auto;
+    }
+
+    .CompactWidget--mobile[data-squeezed] ~ .IndexPage-toolbar-action {
+        margin-inline-start: 0;
+    }
+
+    .CompactWidget--inToolbar.CompactWidget--mobile[data-squeezed] .CompactWidget-bar {
+        padding: 0;
+    }
+
+    .CompactWidget--mobile[data-squeezed] .CompactWidget-stats > :not(.CompactWidget-onlineWrapper),
+    .CompactWidget--mobile[data-squeezed] .CompactWidget-onlineWrapper > .CompactWidget-toggle,
+    .CompactWidget--mobile[data-squeezed] .CompactWidget-stat > span {
+        display: none;
+    }
+
+    .CompactWidget--mobile[data-squeezed] .CompactWidget-onlineWrapper {
+        flex: 1;
+        height: 34px;
+    }
+
+    .CompactWidget--mobile[data-squeezed] .CompactWidget-stat i {
+        font-size: 14px;
+    }
+
+    .CompactWidget--mobile[data-squeezed="button"] ~ .IndexPage-toolbar-action .Search--active .Search-input {
+        max-width: var(--cw-search-max, 160px);
+    }
+
+    /* Last resort. It keeps the bar's stretchy slot, so it can't wrap the row. */
+    .CompactWidget--inToolbar.CompactWidget--mobile[data-squeezed="hidden"] {
+        flex: 1 1 0;
+        visibility: hidden;
+    }
+
+    .CompactWidget--mobile[data-squeezed] .CompactWidget-expandedCounts {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 4px 12px;
+        margin-bottom: 8px;
+        font-size: 12px;
+        color: var(--control-color, #667c99);
+    }
+
+    /* Roomy steps, set by fitStats() when the labels fit (e.g. a tablet in
+       portrait): the desktop bar's text size, labels and spacing. The column
+       gap is part of what has to fit, so the cells never touch. */
+    .CompactWidget--mobile[data-roomy] .CompactWidget-stats {
+        column-gap: 12px;
+    }
+
+    .CompactWidget--mobile[data-roomy] .CompactWidget-stat {
+        font-size: 13px;
+    }
+
+    .CompactWidget--mobile[data-roomy] .CompactWidget-stat i {
+        font-size: 12px;
+    }
+
+    .CompactWidget--inToolbar.CompactWidget--mobile[data-roomy] .CompactWidget-stat {
+        gap: 3px;
+    }
+
+    .CompactWidget--mobile[data-roomy] .CompactWidget-statLabel {
+        display: inline;
+    }
+
+    .CompactWidget--mobile[data-roomy="cells"] .CompactWidget-statLabel--merged,
+    .CompactWidget--mobile[data-roomy="labels"] .CompactWidget-statLabel--cells {
+        display: none;
     }
 }
 

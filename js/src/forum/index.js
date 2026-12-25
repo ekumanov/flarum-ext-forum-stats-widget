@@ -206,6 +206,14 @@ function compactNumber(n) {
     }
 }
 
+// Narrowest details panel in the phone toolbar: an avatar and a typical username
+// without an ellipsis.
+const PANEL_MIN_WIDTH = 260;
+
+// Narrowest that core's search button may get to make room for ours: its icon,
+// its padding and the first few letters of the query.
+const QUERY_MIN_WIDTH = 90;
+
 class CompactForumWidget extends Component {
     oninit(vnode) {
         super.oninit(vnode);
@@ -232,6 +240,8 @@ class CompactForumWidget extends Component {
             if (bar && typeof ResizeObserver !== 'undefined') {
                 this.resizeObserver = new ResizeObserver(() => this.fitStats());
                 this.resizeObserver.observe(bar);
+                // A squeezed bar has a fixed width, so watch the row as well.
+                if (this.attrs.position === 'inside-toolbar') this.resizeObserver.observe(this.element.parentElement);
             }
             if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { this.fitKey = null; this.fitStats(); });
         }
@@ -244,6 +254,7 @@ class CompactForumWidget extends Component {
 
     onremove(vnode) {
         super.onremove(vnode);
+        if (this.attrs.viewport === 'mobile') this.unsqueeze();
         window.removeEventListener('click', this.boundDocClick, true);
         document.removeEventListener('keydown', this.boundDocKeydown);
         document.removeEventListener('visibilitychange', this.boundVisChange);
@@ -251,14 +262,26 @@ class CompactForumWidget extends Component {
     }
 
     /**
-     * Mobile bar: fit the counts instead of truncating them with an ellipsis.
-     * Each step is tried in turn, stopping at the first that fits:
+     * Mobile bar: use the room there is, and fit the counts instead of
+     * truncating them with an ellipsis. Each step is tried in turn, stopping at
+     * the first that fits:
+     *   - roomy (a tablet in portrait still gets the mobile bar): the desktop
+     *     look, every count in its own cell with its label (data-roomy="cells"),
+     *     then online/members merged but still labelled (data-roomy="labels").
+     *     The markup for these is always there and CSS shows it, so the choice
+     *     is made before the first paint, without a redraw;
      *   0. full numbers, shrinking in half-pixel steps from 12px to 11px;
      *   1. compact numbers ("58K"), 12px down to 10px — bigger text is
      *      preferred over every digit;
      *   2. as 1, but the merged "online/members" cell shows only the online
      *      count (the members total stays in its aria-label and the panel).
      * Only if even the last step doesn't fit does the CSS ellipsis remain.
+     *
+     * Exception: during a search, core's phone toolbar widens its search button
+     * to show the query, which can leave this bar a sliver of a few pixels. If
+     * the counts don't fit then, or the toolbar has wrapped onto a second row,
+     * the bar becomes an icon button (data-squeezed="button") whose panel spans
+     * the toolbar and lists the counts.
      */
     fitStats() {
         const el = this.element;
@@ -266,6 +289,10 @@ class CompactForumWidget extends Component {
         // Hidden instance (display:none at this breakpoint) measures 0 wide — nothing to fit.
         if (!bar || bar.clientWidth === 0) return;
 
+        // Measure the room the bar would have, not the button it may now be.
+        const squeezed = el.dataset.squeezed;
+        const searchMax = el.parentElement.style.getPropertyValue('--cw-search-max');
+        this.unsqueeze();
         // A wider bar (rotation, a sibling button gone) may fit an earlier step again.
         const width = bar.clientWidth;
         if (this.fitLevel && width > this.fitWidth) {
@@ -277,24 +304,118 @@ class CompactForumWidget extends Component {
         this.fitWidth = width;
 
         const spans = Array.from(el.querySelectorAll('.CompactWidget-stat > span'));
-        const key = width + '|' + spans.map((s) => s.textContent).join('|');
-        if (key === this.fitKey) return;
+        const searching = this.attrs.position === 'inside-toolbar' && app.search.state.getValue();
+        // el's own width as well: a crushed bar's clientWidth stops at its padding.
+        // And the step: without a merged cell, steps 1 and 2 have the same text.
+        const key = [this.fitLevel || 0, width, el.offsetWidth, el.parentElement.clientWidth, searching].join('|') + '|' + spans.map((s) => s.textContent).join('|');
+        if (key === this.fitKey) {
+            if (squeezed) el.dataset.squeezed = squeezed;
+            if (searchMax) el.parentElement.style.setProperty('--cw-search-max', searchMax);
+            this.placePanel();
+            return;
+        }
         this.fitKey = key;
 
         const overflows = () => spans.some((s) => s.scrollWidth > s.clientWidth);
 
         el.style.removeProperty('--cw-stat-size');
+        delete el.dataset.roomy;
+
+        const action = el.parentElement.querySelector('.IndexPage-toolbar-action');
+        const wrapped = searching && action && action.offsetTop > el.offsetTop + el.offsetHeight / 2;
+        if (wrapped && this.squeeze()) return this.placePanel();
+
+        if (!this.fitLevel) {
+            for (const roomy of ['cells', 'labels']) {
+                el.dataset.roomy = roomy;
+                if (!overflows()) return this.placePanel();
+            }
+            delete el.dataset.roomy;
+        }
+
         const floor = this.fitLevel ? 10 : 11;
         for (let size = 11.5; size >= floor && overflows(); size -= 0.5) {
             el.style.setProperty('--cw-stat-size', size + 'px');
         }
 
+        if (searching && overflows()) {
+            const size = el.style.getPropertyValue('--cw-stat-size');
+            el.style.removeProperty('--cw-stat-size');
+            if (this.squeeze()) return this.placePanel();
+            el.style.setProperty('--cw-stat-size', size);
+
+            // No online cell to make a button of, or no room: hide the bar, but only
+            // after the shorter steps below have failed too.
+            if (this.fitLevel >= 2) {
+                el.dataset.squeezed = 'hidden';
+                // An open but invisible panel would still swallow the next click.
+                if (this.expanded) {
+                    this.expanded = false;
+                    m.redraw();
+                }
+                return;
+            }
+        }
+
         // Still truncating at this step's smallest size: move to the next step and
-        // fit again on the next redraw (the text change gives it a new key).
+        // fit again on the next redraw.
         if (overflows() && (this.fitLevel || 0) < 2) {
             this.fitLevel = (this.fitLevel || 0) + 1;
             m.redraw();
         }
+        this.placePanel();
+    }
+
+    unsqueeze() {
+        delete this.element.dataset.squeezed;
+        if (this.element.parentElement) this.element.parentElement.style.removeProperty('--cw-search-max');
+    }
+
+    /**
+     * Turn the bar into a button, keeping the toolbar on one row. If the row is
+     * too full even for that, core's search button gives up the missing pixels
+     * (it already ellipsizes a long query). Returns false, changing nothing, if
+     * that would leave the query unreadable.
+     */
+    squeeze() {
+        const el = this.element;
+        const row = el.parentElement;
+        const query = row.querySelector('.Search--active .Search-input');
+        el.dataset.squeezed = 'button';
+
+        const items = Array.from(row.children).filter((c) => c.offsetWidth);
+        const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
+        const needed = items.reduce((sum, c) => sum + c.getBoundingClientRect().width, gap * (items.length - 1));
+        const missing = Math.ceil(needed - row.getBoundingClientRect().width);
+        const queryWidth = query ? Math.floor(query.getBoundingClientRect().width) - missing : 0;
+
+        if (el.querySelector('.CompactWidget-onlineWrapper') && (missing <= 0 || queryWidth >= QUERY_MIN_WIDTH)) {
+            if (missing > 0) row.style.setProperty('--cw-search-max', queryWidth + 'px');
+            return true;
+        }
+
+        this.unsqueeze();
+        return false;
+    }
+
+    /**
+     * Phone toolbar: the details panel is as wide as the bar, which can be too
+     * narrow for the names in it. Below PANEL_MIN_WIDTH it gets that width
+     * instead, shifted as needed to stay within the toolbar row. Opened from the
+     * squeezed button, it spans the row.
+     */
+    placePanel() {
+        const panel = this.element.querySelector('.CompactWidget-expanded');
+        if (!panel || this.attrs.position !== 'inside-toolbar') return;
+
+        const bar = this.element.getBoundingClientRect();
+        const row = this.element.parentElement.getBoundingClientRect();
+        const width = this.element.dataset.squeezed ? row.width : Math.min(PANEL_MIN_WIDTH, row.width);
+        const widen = bar.width < width;
+        panel.classList.toggle('CompactWidget-expanded--widened', widen);
+        panel.style.width = widen ? width + 'px' : '';
+        panel.style.right = widen ? 'auto' : '';
+        panel.style.left = widen ? Math.max(row.left, Math.min(bar.left, row.right - width)) - bar.left + 'px' : '';
     }
 
     /**
@@ -447,6 +568,18 @@ class CompactForumWidget extends Component {
                 role: 'region',
                 'aria-label': app.translator.trans('ekumanov-forum-widgets.forum.aria.details_panel'),
             }, [
+                // The counts the squeezed button has no room for (CSS shows them only then).
+                isMobile && isInToolbar && hasAnyStat
+                    ? m('.CompactWidget-expandedCounts', [
+                        [usersCount, 'fa-user', 'label_users'],
+                        [discussionsCount, 'fa-comments', 'label_discussions'],
+                        [postsCount, 'fa-comment', 'label_posts'],
+                    ].filter(([count]) => count != null).map(([count, icon, label]) => m('span', [
+                        m('i.fa-solid.' + icon, { 'aria-hidden': 'true' }),
+                        ' ' + formatNumber(count) + ' ',
+                        app.translator.trans(pre + label, { count }),
+                    ])))
+                    : null,
                 canViewOnline && (users.length > 0 || hiddenOnline > 0 || overflowCount > 0 || onlineGuestsCount > 0)
                     ? m('.CompactWidget-expandedSection', [
                         // role/aria-level instead of <h3> avoids inheriting the global <h3>
@@ -545,9 +678,6 @@ class CompactForumWidget extends Component {
         // we wrap the stat in an interactive `.CompactWidget-onlineWrapper` div.
         if (mergeOnlineUsers) {
             // Last fit step: the members total gives way so the online count stays readable.
-            const mergedValue = this.fitLevel >= 2
-                ? displayNumber(displayedOnline)
-                : displayNumber(displayedOnline) + '/' + displayNumber(usersCount);
             const accessibleLabel = extractText(app.translator.trans('ekumanov-forum-widgets.forum.stats.label_online_over_total', {
                 online: displayedOnline,
                 total: usersCount,
@@ -557,11 +687,18 @@ class CompactForumWidget extends Component {
                 role: 'text',
             }, [
                 m('i.fa-solid.fa-user', { 'aria-hidden': 'true' }),
-                m('span', mergedValue),
+                m('span', [
+                    displayNumber(displayedOnline),
+                    this.fitLevel >= 2 ? null : m('span.CompactWidget-mergedTotal', '/' + displayNumber(usersCount)),
+                ]),
+                // One of these shows in each roomy step (see fitStats): "4 online users"
+                // beside a separate members cell, or "4/940 users".
+                m('span.CompactWidget-statLabel.CompactWidget-statLabel--cells', app.translator.trans(pre + 'label_online', { count: displayedOnline })),
+                m('span.CompactWidget-statLabel.CompactWidget-statLabel--merged', app.translator.trans(pre + 'label_users', { count: usersCount })),
             ]);
-            // Skip the chevron entirely when merged — the "N/M" number pair needs every
-            // pixel on this already-cramped mobile toolbar row. Tapping the cell still
-            // opens the panel, so losing the chevron has no functional impact.
+            // The chevron shows only in the roomy "cells" step — otherwise the "N/M"
+            // number pair needs every pixel on this already-cramped mobile toolbar row.
+            // Tapping the cell still opens the panel, so losing it has no functional impact.
             stats.push(m('.CompactWidget-onlineWrapper', {
                 onclick: (e) => { e.stopPropagation(); this.expanded = !this.expanded; m.redraw.sync(); },
                 onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.expanded = !this.expanded; m.redraw.sync(); } },
@@ -570,6 +707,7 @@ class CompactForumWidget extends Component {
                 'aria-expanded': String(this.expanded),
             }, [
                 mergedStat,
+                toggleButton,
             ]));
         } else if (hasOnline) {
             // Online cell is clickable in classic sidebar, mobile, and desktop online-cell modes —
@@ -601,9 +739,10 @@ class CompactForumWidget extends Component {
             }
         }
 
-        // Users count — second. Skipped when merged with online above.
-        if (usersCount != null && !mergeOnlineUsers) {
-            stats.push(buildStat('fa-user', usersCount, pre + 'tooltip_users', pre + 'label_users', ''));
+        // Users count — second. When merged with online above, it is hidden except in
+        // the roomy "cells" step.
+        if (usersCount != null) {
+            stats.push(buildStat('fa-user', usersCount, pre + 'tooltip_users', pre + 'label_users', mergeOnlineUsers ? '.CompactWidget-stat--cellsOnly' : ''));
         }
         // Discussions count — third
         if (discussionsCount != null) {
