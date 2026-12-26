@@ -6,6 +6,7 @@ use Flarum\Discussion\Event\Started as DiscussionStarted;
 use Flarum\Discussion\Event\Deleted as DiscussionDeleted;
 use Flarum\Post\Event\Posted;
 use Flarum\Post\Event\Deleted as PostDeleted;
+use Flarum\User\Event\Activated;
 use Flarum\User\Event\Deleted as UserDeleted;
 use Flarum\User\Event\Registered;
 use Flarum\User\User;
@@ -23,6 +24,11 @@ class FlushCaches
         // User events — flush everything
         $events->listen(Registered::class, [$this, 'flushAll']);
         $events->listen(UserDeleted::class, [$this, 'flushAll']);
+
+        // Unconfirmed accounts are left out of every cached list and count, so
+        // a new member only starts to count here, not at registration: a page
+        // view between the two caches the stats without them.
+        $events->listen(Activated::class, [$this, 'flushAll']);
 
         // ALSO hook the low-level Eloquent model events. fof/anti-spam's
         // spamblock deletes users via a raw $user->delete()
